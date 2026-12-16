@@ -42,13 +42,26 @@ for index, line in enumerate(proc.stdout.readlines()):
     github_api_request = "https://api.github.com/repos/%s/%s/commits/%s" \
       % (GITHUB_ORG, GITHUB_REPO, change)
     try:
-      response = requests.get(github_api_request).json()
-    except requests.exceptions.RequestException as e:
-      print(e)
-      sys.exit(1)
+      api_response = requests.get(github_api_request, timeout=15)
+    except requests.exceptions.RequestException as error:
+      sys.exit(f'GitHub API request failed: {error}')
 
-    # Exit now if the author is an administrator.
-    user = response['author']['login']
+    if not api_response.ok:
+      try:
+        message = api_response.json().get('message', api_response.reason)
+      except ValueError:
+        message = api_response.reason
+      sys.exit(f'GitHub API returned HTTP {api_response.status_code}: {message}')
+
+    try:
+      response = api_response.json()
+    except ValueError:
+      sys.exit('GitHub API returned an invalid JSON response.')
+
+    user = (response.get('author') or {}).get('login')
+    if not user:
+      sys.exit(f'GitHub API did not return an author login for commit {change}.')
+              
     if user in users and 'administrator' == users[user]:
       print("-- User '%s' is an administrator: skipping Github user check." % user)
       sys.exit(0)
