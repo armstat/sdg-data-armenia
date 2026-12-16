@@ -49,6 +49,10 @@ for index, line in enumerate(proc.stdout.readlines()):
     github_token = os.environ.get('GITHUB_TOKEN')
     if github_token:
       headers['Authorization'] = 'Bearer %s' % github_token
+      print('-- Using authenticated GitHub API request (GITHUB_TOKEN is set).')
+    else:
+      print('-- WARNING: GITHUB_TOKEN is not set; using unauthenticated GitHub API '
+            '(likely to be throttled on CI).')
     # Retry briefly on throttling (429/403), honouring Retry-After up to 60s.
     max_attempts = 4
     for attempt in range(1, max_attempts + 1):
