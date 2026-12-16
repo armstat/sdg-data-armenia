@@ -16,8 +16,9 @@ import fnmatch
 PROTECTED_FOLDERS = ['data/', 'meta/']
 
 # Hardcoded repo information.
-GITHUB_ORG = 'armstat'
-GITHUB_REPO = 'sdg-data-armenia'
+# Prefer the repo CircleCI is actually building, so forks/renames still work.
+GITHUB_ORG = os.environ.get('CIRCLE_PROJECT_USERNAME', 'armstat')
+GITHUB_REPO = os.environ.get('CIRCLE_PROJECT_REPONAME', 'sdg-data-armenia')
 
 print('Checking user permissions...')
 
@@ -41,14 +42,36 @@ for index, line in enumerate(proc.stdout.readlines()):
     # The first line is the commit ID, which we use to get the Github user.
     github_api_request = "https://api.github.com/repos/%s/%s/commits/%s" \
       % (GITHUB_ORG, GITHUB_REPO, change)
+    headers = {'Accept': 'application/vnd.github+json'}
+    # Unauthenticated API calls are limited to 60/hour per IP, which shared CI
+    # runners exhaust quickly. Set GITHUB_TOKEN in the CI project to avoid it.
+    github_token = os.environ.get('GITHUB_TOKEN')
+    if github_token:
+      headers['Authorization'] = 'Bearer %s' % github_token
     try:
-      response = requests.get(github_api_request).json()
-    except requests.exceptions.RequestException as e:
+      http_response = requests.get(github_api_request, headers=headers, timeout=30)
+      response = http_response.json()
+    except (requests.exceptions.RequestException, ValueError) as e:
       print(e)
       sys.exit(1)
 
+    if http_response.status_code != 200:
+      print("GitHub API request failed (HTTP %s) for %s: %s"
+            % (http_response.status_code, github_api_request,
+               response.get('message', response) if isinstance(response, dict) else response))
+      sys.exit(1)
+
+    # The author is null when the commit email is not linked to a GitHub account.
+    author = response.get('author')
+    if not author or 'login' not in author:
+      commit_author = response.get('commit', {}).get('author', {})
+      print("Commit %s has no linked GitHub user (author email: %s). "
+            "Add that email to the GitHub account that made the commit."
+            % (change, commit_author.get('email')))
+      sys.exit(1)
+
     # Exit now if the author is an administrator.
-    user = response['author']['login']
+    user = author['login']
     if user in users and 'administrator' == users[user]:
       print("-- User '%s' is an administrator: skipping Github user check." % user)
       sys.exit(0)
