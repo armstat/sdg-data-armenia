@@ -7,6 +7,7 @@ the same folder: github-user-list.yml.
 
 import os.path
 import sys
+import time
 import yaml
 import subprocess
 import requests
@@ -48,12 +49,22 @@ for index, line in enumerate(proc.stdout.readlines()):
     github_token = os.environ.get('GITHUB_TOKEN')
     if github_token:
       headers['Authorization'] = 'Bearer %s' % github_token
-    try:
-      http_response = requests.get(github_api_request, headers=headers, timeout=30)
-      response = http_response.json()
-    except (requests.exceptions.RequestException, ValueError) as e:
-      print(e)
-      sys.exit(1)
+    # Retry briefly on throttling (429/403), honouring Retry-After up to 60s.
+    max_attempts = 4
+    for attempt in range(1, max_attempts + 1):
+      try:
+        http_response = requests.get(github_api_request, headers=headers, timeout=30)
+        response = http_response.json()
+      except (requests.exceptions.RequestException, ValueError) as e:
+        print(e)
+        sys.exit(1)
+      if http_response.status_code not in (403, 429) or attempt == max_attempts:
+        break
+      retry_after = http_response.headers.get('Retry-After', '')
+      wait = min(int(retry_after), 60) if retry_after.isdigit() else 15 * attempt
+      print("GitHub API throttled (HTTP %s), retrying in %ss (attempt %s/%s)..."
+            % (http_response.status_code, wait, attempt, max_attempts))
+      time.sleep(wait)
 
     if http_response.status_code != 200:
       print("GitHub API request failed (HTTP %s) for %s: %s"
